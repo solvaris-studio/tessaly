@@ -24,9 +24,10 @@
 
 use crate::Error;
 use std::any::{Any, TypeId};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
+use ron::value::RawValue;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -40,6 +41,22 @@ use crate::{Component, Entity, Name, Parent, World};
 /// lacks one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StableId(pub u64);
+
+/// The components of a loaded entity whose names the registry did not know,
+/// as RON text. [`World::load_scene`] adds it with a registry that keeps
+/// them ([`SceneRegistry::keep_unknown`]), and [`World::save_scene`] writes
+/// them back unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnknownComponents(BTreeMap<String, Box<RawValue>>);
+
+impl UnknownComponents {
+    /// The name and the RON text of each component, sorted by name.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> + '_ {
+        self.0
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.get_ron()))
+    }
+}
 
 /// Components that refer to other entities implement this, so the
 /// references can be translated between a world and a scene.
@@ -127,6 +144,7 @@ pub struct SceneRegistry {
     registrations: Vec<Registration>,
     by_name: HashMap<&'static str, usize>,
     by_type: HashMap<TypeId, usize>,
+    keep_unknown: bool,
 }
 
 impl Default for SceneRegistry {
@@ -154,6 +172,7 @@ impl SceneRegistry {
             registrations: Vec::new(),
             by_name: HashMap::new(),
             by_type: HashMap::new(),
+            keep_unknown: false,
         };
         registry.register_default::<Transform>("tessaly::Transform");
         registry.register_default::<Name>("tessaly::Name");
@@ -247,6 +266,20 @@ impl SceneRegistry {
             },
             default: None,
         })
+    }
+
+    /// Makes [`World::load_scene`] keep components with unknown names as
+    /// [`UnknownComponents`] instead of failing. This is for tools that edit
+    /// the scenes of games whose components they do not have, such as the
+    /// editor.
+    ///
+    /// Entity references inside these components are not translated: they
+    /// stay the stable IDs that the scene had. In a scene that enables RON
+    /// extensions unknown names are still an error, because saving does not
+    /// write the extensions their text may need.
+    pub fn keep_unknown(&mut self) -> &mut Self {
+        self.keep_unknown = true;
+        self
     }
 
     fn add(&mut self, registration: Registration) -> &mut Self {
@@ -459,7 +492,7 @@ struct SceneOut<'a> {
 
 struct EntityOut<'a> {
     id: u64,
-    components: Vec<(&'static str, Saved<'a>)>,
+    components: Vec<(&'a str, Saved<'a>)>,
 }
 
 impl Serialize for SceneOut<'_> {
@@ -472,7 +505,7 @@ impl Serialize for SceneOut<'_> {
 
 impl Serialize for EntityOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Components<'b, 'a>(&'b [(&'static str, Saved<'a>)]);
+        struct Components<'b, 'a>(&'b [(&'a str, Saved<'a>)]);
 
         impl Serialize for Components<'_, '_> {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -530,10 +563,19 @@ impl World {
             .iter()
             .map(|&entity| {
                 let mut map = |e: Entity| ids.get(&e).map_or(DANGLING, |&id| Entity::from_bits(id));
-                let components = by_name
+                let mut components: Vec<(&str, Saved<'_>)> = by_name
                     .iter()
                     .filter_map(|r| Some((r.name, (r.save)(self, entity, &mut map)?)))
                     .collect();
+                if let Some(unknown) = self.get::<UnknownComponents>(entity) {
+                    for (name, value) in &unknown.0 {
+                        // A registry that does know the name may have added
+                        // the component since.
+                        if let Err(at) = components.binary_search_by_key(&name.as_str(), |c| c.0) {
+                            components.insert(at, (name, Saved::Borrowed(value)));
+                        }
+                    }
+                }
                 EntityOut {
                     id: ids[&entity],
                     components,
@@ -548,19 +590,32 @@ impl World {
 
     /// Adds the entities of a RON scene written by
     /// [`save_scene`](Self::save_scene) and returns them, in scene order.
-    /// Components with names the registry does not know are an error.
+    /// Components with names the registry does not know are an error, unless
+    /// it [keeps them](SceneRegistry::keep_unknown).
     pub fn load_scene(
         &mut self,
         registry: &SceneRegistry,
         text: &str,
     ) -> crate::Result<Vec<Entity>> {
+        let parse_error = |e: ron::error::SpannedError| Error::SceneParse {
+            message: e.code.to_string(),
+            line: e.span.start.line,
+            column: e.span.start.col,
+        };
+        let keep_unknown = registry.keep_unknown
+            && ron::Deserializer::from_str(text)
+                .map_err(parse_error)?
+                .extensions()
+                .is_empty();
         let scene = ron::Options::default()
-            .from_str_seed(text, SceneSeed { registry })
-            .map_err(|e| Error::SceneParse {
-                message: e.code.to_string(),
-                line: e.span.start.line,
-                column: e.span.start.col,
-            })?;
+            .from_str_seed(
+                text,
+                SceneSeed {
+                    registry,
+                    keep_unknown,
+                },
+            )
+            .map_err(parse_error)?;
 
         let mut taken: HashSet<u64> = self
             .query::<&StableId>()
@@ -583,8 +638,12 @@ impl World {
             .collect();
         let mut map = |e: Entity| by_id.get(&e.to_bits()).copied().unwrap_or(DANGLING);
         for (entity, loaded) in spawned.iter().zip(scene) {
-            for (index, value) in loaded.components {
+            for (index, value) in loaded.components.known {
                 (registry.registrations[index].insert)(self, *entity, value, &mut map);
+            }
+            if !loaded.components.unknown.0.is_empty() {
+                self.insert(*entity, loaded.components.unknown)
+                    .expect("entity was just spawned");
             }
         }
         Ok(spawned)
@@ -598,11 +657,19 @@ impl World {
 
 struct LoadedEntity {
     id: u64,
-    components: Vec<(usize, Loaded)>,
+    components: LoadedComponents,
+}
+
+#[derive(Default)]
+struct LoadedComponents {
+    /// By index into the registry's registrations.
+    known: Vec<(usize, Loaded)>,
+    unknown: UnknownComponents,
 }
 
 struct SceneSeed<'r> {
     registry: &'r SceneRegistry,
+    keep_unknown: bool,
 }
 
 impl<'de> DeserializeSeed<'de> for SceneSeed<'_> {
@@ -627,6 +694,7 @@ impl<'de> Visitor<'de> for SceneSeed<'_> {
                 "entities" => {
                     entities = Some(map.next_value_seed(EntitiesSeed {
                         registry: self.registry,
+                        keep_unknown: self.keep_unknown,
                     })?);
                 }
                 other => return Err(de::Error::unknown_field(other, &["entities"])),
@@ -638,6 +706,7 @@ impl<'de> Visitor<'de> for SceneSeed<'_> {
 
 struct EntitiesSeed<'r> {
     registry: &'r SceneRegistry,
+    keep_unknown: bool,
 }
 
 impl<'de> DeserializeSeed<'de> for EntitiesSeed<'_> {
@@ -659,6 +728,7 @@ impl<'de> Visitor<'de> for EntitiesSeed<'_> {
         let mut entities = Vec::new();
         while let Some(entity) = seq.next_element_seed(EntitySeed {
             registry: self.registry,
+            keep_unknown: self.keep_unknown,
         })? {
             entities.push(entity);
         }
@@ -668,6 +738,7 @@ impl<'de> Visitor<'de> for EntitiesSeed<'_> {
 
 struct EntitySeed<'r> {
     registry: &'r SceneRegistry,
+    keep_unknown: bool,
 }
 
 impl<'de> DeserializeSeed<'de> for EntitySeed<'_> {
@@ -693,6 +764,7 @@ impl<'de> Visitor<'de> for EntitySeed<'_> {
                 "components" => {
                     components = Some(map.next_value_seed(ComponentsSeed {
                         registry: self.registry,
+                        keep_unknown: self.keep_unknown,
                     })?);
                 }
                 other => return Err(de::Error::unknown_field(other, &["id", "components"])),
@@ -707,10 +779,11 @@ impl<'de> Visitor<'de> for EntitySeed<'_> {
 
 struct ComponentsSeed<'r> {
     registry: &'r SceneRegistry,
+    keep_unknown: bool,
 }
 
 impl<'de> DeserializeSeed<'de> for ComponentsSeed<'_> {
-    type Value = Vec<(usize, Loaded)>;
+    type Value = LoadedComponents;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
         deserializer.deserialize_map(self)
@@ -718,28 +791,33 @@ impl<'de> DeserializeSeed<'de> for ComponentsSeed<'_> {
 }
 
 impl<'de> Visitor<'de> for ComponentsSeed<'_> {
-    type Value = Vec<(usize, Loaded)>;
+    type Value = LoadedComponents;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a map from component names to values")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut components = Vec::new();
+        let mut components = LoadedComponents::default();
         let mut seen = HashSet::new();
         while let Some(name) = map.next_key::<String>()? {
-            let &index = self.registry.by_name.get(name.as_str()).ok_or_else(|| {
-                de::Error::custom(format!(
+            let index = self.registry.by_name.get(name.as_str()).copied();
+            if index.is_none() && !self.keep_unknown {
+                return Err(de::Error::custom(format!(
                     "unknown component `{name}`; register it in the SceneRegistry"
-                ))
-            })?;
-            if !seen.insert(index) {
+                )));
+            }
+            if !seen.insert(name.clone()) {
                 return Err(de::Error::custom(format!(
                     "component `{name}` appears twice"
                 )));
             }
-            let value = map.next_value_seed(ComponentSeed(&self.registry.registrations[index]))?;
-            components.push((index, value));
+            if let Some(index) = index {
+                let seed = ComponentSeed(&self.registry.registrations[index]);
+                components.known.push((index, map.next_value_seed(seed)?));
+            } else {
+                components.unknown.0.insert(name, map.next_value()?);
+            }
         }
         Ok(components)
     }

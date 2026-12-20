@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use egui::{Color32, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense, Ui};
 use tessaly_audio::{Audio, AudioSource};
 use tessaly_ecs::reflect::{self, Value};
-use tessaly_ecs::{Children, Entity, Name, Parent, SceneRegistry, StableId, World};
+use tessaly_ecs::{
+    Children, Entity, Name, Parent, SceneRegistry, StableId, UnknownComponents, World,
+};
 use tessaly_math::{Aabb, Mat4, Quat, Transform, Vec3};
 use tessaly_physics::{CollisionEvent, Physics, PhysicsSettings, step_physics};
 use tessaly_render::Models;
@@ -76,7 +78,8 @@ struct Play {
     input: ScriptInput,
 }
 
-/// The registry of every component the editor knows.
+/// The registry of every component the editor knows. It keeps the others, so
+/// that the scenes of games with components of their own open and save.
 fn scene_registry() -> SceneRegistry {
     let mut registry = SceneRegistry::new();
     tessaly_physics::register_scene_components(&mut registry);
@@ -84,6 +87,7 @@ fn scene_registry() -> SceneRegistry {
     tessaly_script::register_scene_components(&mut registry);
     tessaly_audio::register_scene_components(&mut registry);
     tessaly_anim::register_scene_components(&mut registry);
+    registry.keep_unknown();
     registry
 }
 
@@ -123,6 +127,8 @@ impl AssetList {
     fn refresh(&mut self, root: &Path) {
         self.models.clear();
         self.scenes.clear();
+        self.scripts.clear();
+        self.sounds.clear();
         let mut stack = vec![root.to_path_buf()];
         let mut seen = 0;
         while let Some(dir) = stack.pop() {
@@ -421,11 +427,13 @@ impl Editor {
             .iter()
             .zip(&states)
             .map(|(&new, state)| {
-                let state = state.as_ref().map(|state| {
-                    state
+                let state = state.as_ref().map(|state| history::EntityState {
+                    components: state
+                        .components
                         .iter()
                         .map(|(name, value)| (name.clone(), remap(value, name)))
-                        .collect()
+                        .collect(),
+                    unknown: state.unknown.clone(),
                 });
                 (new, state)
             })
@@ -1458,6 +1466,16 @@ impl Editor {
                     }
                 });
             }
+            if let Some(unknown) = self.world.get::<UnknownComponents>(entity) {
+                for (name, ron) in unknown.iter() {
+                    egui::CollapsingHeader::new(short_name(name))
+                        .id_salt(("component", id, name))
+                        .show(ui, |ui| {
+                            ui.weak("The editor does not know this component and saves it as is.");
+                            ui.monospace(format!("{name}: {ron}"));
+                        });
+                }
+            }
             if let Some(name) = remove {
                 self.change(
                     format!("Remove {}", short_name(name)),
@@ -1944,6 +1962,77 @@ mod tests {
             editor.world.get::<Model>(parent).map(|m| m.path.as_str()),
             Some("builtin:cube")
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refreshing_the_assets_twice_lists_them_once() {
+        let (_, dir) = editor();
+        for file in [
+            "a.scene.ron",
+            "b.gltf",
+            "c.glb",
+            "d.tscene",
+            "e.wasm",
+            "f.wav",
+            "g.ogg",
+        ] {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+        let mut assets = AssetList::default();
+        for _ in 0..2 {
+            assets.refresh(&dir);
+            assert_eq!(assets.scenes, ["a.scene.ron"]);
+            assert_eq!(assets.models, ["b.gltf", "c.glb", "d.tscene"]);
+            assert_eq!(assets.scripts, ["e.wasm"]);
+            assert_eq!(assets.sounds, ["f.wav", "g.ogg"]);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The demo game's scene has a component of its own, `beacons::Beacon`,
+    /// which the editor does not know.
+    #[test]
+    fn the_demo_games_scene_opens_and_saves_unchanged() {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/assets");
+        let path = "scenes/island.scene.ron";
+        let text = std::fs::read_to_string(project.join(path)).unwrap();
+        assert!(text.contains("beacons::Beacon"));
+        let mut editor = Editor::new(project);
+        editor.open(path);
+        assert_eq!(editor.scene_path.as_deref(), Some(path));
+        let saved = editor.scene_text().unwrap();
+        // Scenes are written with the platform's line endings.
+        assert!(saved.replace("\r\n", "\n") == text.replace("\r\n", "\n"));
+    }
+
+    #[test]
+    fn components_the_editor_does_not_know_survive_edits() {
+        let (mut editor, dir) = editor();
+        let path = "game.scene.ron";
+        let text = r#"(entities: [(id: 1, components: {"game::Beacon": (lit: true)})])"#;
+        std::fs::write(dir.join(path), text).unwrap();
+        editor.open(path);
+        let count = |editor: &mut Editor| {
+            let text = editor.scene_text().unwrap();
+            text.matches(r#""game::Beacon": (lit: true)"#).count()
+        };
+        assert_eq!(count(&mut editor), 1);
+
+        editor.duplicate(&[1]);
+        assert_eq!(count(&mut editor), 2);
+        editor.undo();
+        assert_eq!(count(&mut editor), 1);
+        editor.delete(&[1]);
+        assert_eq!(count(&mut editor), 0);
+        editor.undo();
+        assert_eq!(count(&mut editor), 1);
+
+        editor.audio_device = false;
+        editor.play();
+        editor.delete(&[1]);
+        editor.stop();
+        assert_eq!(count(&mut editor), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

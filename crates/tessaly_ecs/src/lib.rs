@@ -47,7 +47,7 @@ pub use query::{
     OptionSlice, Query, QueryData, QueryFilter, QueryItem, QueryIter, QuerySlice,
     ReadOnlyQueryData, TupleIter, With, Without,
 };
-pub use scene::{MapEntities, SceneRegistry, StableId};
+pub use scene::{MapEntities, SceneRegistry, StableId, UnknownComponents};
 pub use schedule::Schedule;
 #[doc(hidden)]
 pub use storage::Ticks;

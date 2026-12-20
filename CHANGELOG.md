@@ -7,6 +7,20 @@ break the API.
 
 ## Unreleased
 
+### Editor
+
+- The editor opens scenes with components it does not know, such as the
+  island of Beacons with its `beacons::Beacon`. It shows their text and
+  saves them unchanged; before, it refused to open the scene.
+- The Assets bar no longer lists scripts and sounds again every few
+  seconds.
+
+### Scenes
+
+- `SceneRegistry::keep_unknown` makes `World::load_scene` keep components
+  with unknown names as `UnknownComponents`, which `World::save_scene`
+  writes back. Without it they are an error, as before.
+
 ### Downloads
 
 - A release has eight files: the editor, the runtime and the cooker in one

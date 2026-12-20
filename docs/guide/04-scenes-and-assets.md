@@ -107,6 +107,8 @@ fn main() -> tessaly::Result<()> {
 `load_scene` adds the scene's entities to the world and returns them. A
 component name that the registry does not know is an error, and so is
 text that is not valid RON. The error gives the line and the column.
+For a tool that edits the scenes of other games, `keep_unknown` on the
+registry keeps such components as text and saves them back unchanged.
 Load a scene from a file like this:
 
 ```rust no_run
@@ -154,6 +156,9 @@ change can be undone with Ctrl+Z and redone with Ctrl+Y.
   steps of 0.1 in scale. Esc cancels a drag.
 - **Duplicating and deleting.** Ctrl+D and Delete act on the whole
   selection, with the children of each selected entity.
+- **Your game's components.** The editor knows the engine's components. It
+  shows the text of your game's own ones, copies them when you duplicate an
+  entity, and saves them unchanged.
 
 Each drag, duplicate or delete is one undo step, however many entities it
 touches.

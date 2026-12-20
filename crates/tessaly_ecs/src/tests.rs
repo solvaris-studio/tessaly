@@ -775,7 +775,10 @@ mod scenes {
     use serde::{Deserialize, Serialize};
     use tessaly_math::{Transform, Vec3};
 
-    use crate::{Children, Entity, Error, MapEntities, Parent, SceneRegistry, StableId, World};
+    use crate::{
+        Children, Entity, Error, MapEntities, Parent, SceneRegistry, StableId, UnknownComponents,
+        World,
+    };
 
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     struct Health {
@@ -915,6 +918,75 @@ mod scenes {
             world.load_scene(&registry, one),
             Err(Error::DuplicateId(4))
         ));
+    }
+
+    #[test]
+    fn unknown_components_can_be_kept() {
+        let mut registry = registry();
+        registry.keep_unknown();
+        let text = r#"(entities: [
+            (id: 1, components: {
+                "a::First": Ball(radius: 1.50, tag: "b::Not(a name)"),
+                "game::Health": (current: 1, max: 2),
+                "z::Last": /* kept */ [Some(1), None], // the list
+            }),
+            (id: 2, components: {"z::Unit": () // the unit
+            }),
+            (id: 3, components: {"game::Health": (current: 3, max: 3)}),
+        ])"#;
+        let mut world = World::new();
+        let entities = world.load_scene(&registry, text).unwrap();
+        let unknown = world.get::<UnknownComponents>(entities[0]).unwrap();
+        assert_eq!(
+            unknown.iter().collect::<Vec<_>>(),
+            [
+                ("a::First", r#"Ball(radius: 1.50, tag: "b::Not(a name)")"#),
+                ("z::Last", "/* kept */ [Some(1), None]"),
+            ]
+        );
+        assert!(!world.has::<UnknownComponents>(entities[2]));
+
+        // They are saved as they were, sorted with the others, and loading
+        // and saving again changes nothing.
+        let saved = world.save_scene(&registry).unwrap();
+        let at = |part: &str| {
+            saved
+                .find(part)
+                .unwrap_or_else(|| panic!("no {part} in {saved}"))
+        };
+        assert!(at(r#"Ball(radius: 1.50, tag: "b::Not(a name)")"#) < at("game::Health"));
+        assert!(at("game::Health") < at(r#""z::Last": /* kept */ [Some(1), None]"#));
+        assert!(at("z::Last") < at(r#""z::Unit": ()"#));
+        let mut again = World::new();
+        again.load_scene(&registry, &saved).unwrap();
+        assert_eq!(again.save_scene(&registry).unwrap(), saved);
+
+        // A component that the saving registry knows is written once.
+        #[derive(Serialize, Deserialize)]
+        struct Unit;
+        let mut knows_unit = self::registry();
+        knows_unit.register::<Unit>("z::Unit");
+        world.insert(entities[1], Unit).unwrap();
+        let saved = world.save_scene(&knows_unit).unwrap();
+        assert_eq!(saved.matches("z::Unit").count(), 1, "{saved}");
+
+        for (bad, message) in [
+            (
+                r#"(entities: [(id: 1, components: {"a::B": 1, "a::B": 2})])"#,
+                "appears twice",
+            ),
+            (
+                "#![enable(implicit_some)]\n(entities: [(id: 1, components: {\"a::B\": 1})])",
+                "unknown component",
+            ),
+            (
+                r#"(entities: [(id: 1, components: {"a::B": (})])"#,
+                "invalid scene",
+            ),
+        ] {
+            let err = World::new().load_scene(&registry, bad).unwrap_err();
+            assert!(err.to_string().contains(message), "{err}");
+        }
     }
 
     #[test]
