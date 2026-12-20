@@ -123,6 +123,8 @@ impl AssetList {
     fn refresh(&mut self, root: &Path) {
         self.models.clear();
         self.scenes.clear();
+        self.scripts.clear();
+        self.sounds.clear();
         let mut stack = vec![root.to_path_buf()];
         let mut seen = 0;
         while let Some(dir) = stack.pop() {
@@ -1944,6 +1946,31 @@ mod tests {
             editor.world.get::<Model>(parent).map(|m| m.path.as_str()),
             Some("builtin:cube")
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refreshing_the_assets_twice_lists_them_once() {
+        let (_, dir) = editor();
+        for file in [
+            "a.scene.ron",
+            "b.gltf",
+            "c.glb",
+            "d.tscene",
+            "e.wasm",
+            "f.wav",
+            "g.ogg",
+        ] {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+        let mut assets = AssetList::default();
+        for _ in 0..2 {
+            assets.refresh(&dir);
+            assert_eq!(assets.scenes, ["a.scene.ron"]);
+            assert_eq!(assets.models, ["b.gltf", "c.glb", "d.tscene"]);
+            assert_eq!(assets.scripts, ["e.wasm"]);
+            assert_eq!(assets.sounds, ["f.wav", "g.ogg"]);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

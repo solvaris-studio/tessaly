@@ -7,6 +7,11 @@ break the API.
 
 ## Unreleased
 
+### Editor
+
+- The Assets bar no longer lists scripts and sounds again every few
+  seconds.
+
 ### Downloads
 
 - A release has eight files: the editor, the runtime and the cooker in one
