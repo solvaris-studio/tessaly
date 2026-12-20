@@ -66,5 +66,8 @@ editor opens:
 cargo run -p tessaly_editor -- apps/demo/assets --open scenes/island.scene.ron
 ```
 
+The editor does not know the game's own component, `beacons::Beacon`: it
+shows its text and saves it unchanged.
+
 The game uses only the `tessaly` crate. Anything it needs that `tessaly`
 does not offer is a gap in the public API, and is fixed there.

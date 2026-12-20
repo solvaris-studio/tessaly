@@ -8,10 +8,16 @@
 use std::time::{Duration, Instant};
 
 use tessaly_ecs::reflect::Value;
-use tessaly_ecs::{Entity, SceneRegistry, StableId, World};
+use tessaly_ecs::{Entity, SceneRegistry, StableId, UnknownComponents, World};
 
-/// The registered components of an entity, by name.
-pub type EntityState = Vec<(String, Value)>;
+/// The components of an entity that scenes save.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntityState {
+    /// The registered components, by name.
+    pub components: Vec<(String, Value)>,
+    /// The components of its scene that the registry does not know.
+    pub unknown: Option<UnknownComponents>,
+}
 
 /// Edits of the same thing closer together than this become one change.
 const MERGE_WINDOW: Duration = Duration::from_millis(800);
@@ -38,7 +44,7 @@ pub fn next_id(world: &World) -> u64 {
 /// The state of the entity with stable ID `id`, or `None` if there is none.
 pub fn capture(world: &World, registry: &SceneRegistry, id: u64) -> Option<EntityState> {
     let entity = find(world, id)?;
-    let state = registry
+    let components = registry
         .components_of(world, entity)
         .into_iter()
         .filter_map(|name| {
@@ -46,7 +52,10 @@ pub fn capture(world: &World, registry: &SceneRegistry, id: u64) -> Option<Entit
             Some((name.to_owned(), value))
         })
         .collect();
-    Some(state)
+    Some(EntityState {
+        components,
+        unknown: world.get::<UnknownComponents>(entity).cloned(),
+    })
 }
 
 /// Makes the world match `states`: entities with a state get exactly those
@@ -63,13 +72,21 @@ pub fn apply(world: &mut World, registry: &SceneRegistry, states: &[(u64, Option
             continue;
         };
         for name in registry.components_of(world, entity) {
-            if !state.iter().any(|(n, _)| n == name) {
+            if !state.components.iter().any(|(n, _)| n == name) {
                 registry.remove(world, entity, name);
             }
         }
-        for (name, value) in state {
+        for (name, value) in &state.components {
             if let Err(err) = registry.set_value(world, entity, name, value) {
                 log::warn!("cannot restore {name} of entity {id}: {err}");
+            }
+        }
+        match &state.unknown {
+            Some(unknown) => {
+                let _ = world.insert(entity, unknown.clone());
+            }
+            None => {
+                world.remove::<UnknownComponents>(entity);
             }
         }
     }
