@@ -1,25 +1,51 @@
-# Tessaly
+<h1 align="center">Tessaly</h1>
 
-**An open-source game and application engine, written in Rust.**
+<p align="center"><b>An open-source game and application engine, written in Rust.</b></p>
 
-Tessaly is built for projects that grow: from small games and 3D apps to large
-productions. The goal is AAA-class architecture (a modern renderer, data-oriented
-world, real tooling), developed in the open, so that anyone can learn from it,
-improve it and ship with it.
+<p align="center">
+  <a href="docs/guide/README.md"><img src="https://img.shields.io/badge/Read-the_guide-DE7C3A?style=for-the-badge" alt="Read the guide"></a>
+  <a href="https://github.com/solvaris-studio/tessaly/releases/latest"><img src="https://img.shields.io/badge/Download-editor_and_tools-3B82F6?style=for-the-badge" alt="Download the editor and tools"></a>
+  <a href="https://solvaris-studio.github.io/tessaly/"><img src="https://img.shields.io/badge/Website-tessaly-444444?style=for-the-badge" alt="Website"></a>
+</p>
 
-> **Status: 1.0.1, milestones M0 to M6 done.** Tessaly
-> renders cooked glTF scenes with physically based shading, cascaded
-> shadows, clustered lights and GPU-compressed textures on Vulkan and
-> Direct3D 12, on Windows, Linux and Android (its Metal backend for macOS
-> is built in CI but has not run on a Mac yet), driven by a
-> job system and an ECS, with Jolt physics, hot-reload, an editor,
-> WebAssembly scripting, 3D audio, animation with skinning, in-game UI
-> with right-to-left text, and a runtime that packages games made in the
-> editor. From 1.0 the public API follows semantic versioning. iOS
-> builds with a patched physics binding and runs its physics in the
-> simulator, but has not rendered anywhere yet. See the
-> [roadmap](docs/ROADMAP.md), the [guide](docs/guide/README.md) and the
-> [changelog](CHANGELOG.md).
+<p align="center">
+  <a href="https://github.com/solvaris-studio/tessaly/actions/workflows/ci.yml"><img src="https://github.com/solvaris-studio/tessaly/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://crates.io/crates/tessaly"><img src="https://img.shields.io/crates/v/tessaly" alt="Version on crates.io"></a>
+  <a href="https://docs.rs/tessaly"><img src="https://img.shields.io/docsrs/tessaly" alt="API reference on docs.rs"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue" alt="MIT or Apache 2.0 license"></a>
+</p>
+
+<p align="center"><b>English</b> · <a href="README.he.md">עברית</a></p>
+
+<p align="center"><img src="site/images/atrium.webp" width="800" alt="Atrium, a walkable test scene: a hall of columns with torches, banners and shadows"></p>
+
+Tessaly is built for projects that grow: from small games and 3D apps to large productions. It has a modern renderer, a data-oriented world and real tooling, and it is developed in the open, so that anyone can learn from it, improve it and ship with it.
+
+<table>
+  <tr>
+    <td width="50%"><img src="site/images/editor.webp" alt="The Tessaly editor with a scene, its hierarchy and its assets"><br><b>An editor</b> with undo, Play mode and gizmos, built on the engine itself.</td>
+    <td width="50%"><img src="site/images/beacons.webp" alt="Beacons, the demo game"><br><b>Beacons</b>, a small complete game that ships with the engine, for Windows, Linux, macOS and Android.</td>
+  </tr>
+</table>
+
+## What works today
+
+| | |
+|---|---|
+| **Rendering** | Vulkan and Direct3D 12: physically based shading, cascaded shadows, clustered lights, GPU-compressed textures, render graph |
+| **World** | Archetype ECS on a work-stealing job system |
+| **Physics** | Jolt Physics |
+| **Gameplay** | Rust, and sandboxed WebAssembly scripts in any language that compiles to it |
+| **Also in the box** | 3D audio, animation with skinning, in-game UI with right-to-left text, hot-reload |
+| **Shipping** | A runtime that packages games made in the editor |
+
+| Platform | State of 1.0.1 |
+|---|---|
+| Windows, Linux, Android | Renders |
+| macOS | The Metal backend is built in CI but has not run on a Mac yet |
+| iOS | Builds with a patched physics binding and runs its physics in the simulator; has not rendered anywhere yet |
+
+From 1.0 the public API follows semantic versioning. See the [roadmap](docs/ROADMAP.md) and the [changelog](CHANGELOG.md).
 
 ## Goals
 
@@ -78,6 +104,9 @@ cargo run -p tessaly_editor -- apps/editor/demo --open scenes/demo.scene.ron
 cargo run -p tessaly_runtime -- run apps/editor/demo   # play a project without the editor
 ```
 
+<details>
+<summary><b>The editor, packaging a game, scripts and the examples</b></summary>
+
 The editor opens a project folder: its hierarchy, inspector and asset list
 edit scenes saved as `.scene.ron` files next to the project's glTF and
 `.tscene` models, with undo and redo, and Play runs the physics without
@@ -125,6 +154,8 @@ exits. To see where time goes, read [docs/PROFILING.md](docs/PROFILING.md).
 The same examples run on Android as one app (tap to switch scenes); see
 [CONTRIBUTING.md](CONTRIBUTING.md#android) for the setup.
 
+</details>
+
 ## Learn
 
 [The guide](docs/guide/README.md) starts from an empty folder and ends with
@@ -146,6 +177,9 @@ reference is `cargo doc --open -p tessaly`.
 | `docs/adr` | Architecture decision records |
 | `docs/rfcs` | Proposals for larger changes |
 
+<details>
+<summary><b>Which crate does what</b></summary>
+
 Implemented so far: `tessaly_rhi` and its Vulkan, Direct3D 12 and Metal
 backends `tessaly_rhi_vulkan`, `tessaly_rhi_d3d12` and `tessaly_rhi_metal`,
 `tessaly_shader`, the render graph and scene renderer
@@ -158,6 +192,8 @@ scenes in `tessaly_assets`, physics in `tessaly_physics`, scripting in
 `apps/runtime`, profiling hooks in `tessaly_core`, and the
 `tessaly_cook` tool. The
 [development log](docs/DEVLOG.md) lists what changed.
+
+</details>
 
 ## Contributing
 
@@ -185,4 +221,29 @@ The programs send nothing over the network and ask for no permissions. The
 [privacy notice](PRIVACY.md) ([עברית](PRIVACY.md#פרטיות)) has the details,
 including how the website counts visits.
 
-Made by Solvaris · [More games, extensions and tools](https://solvaris-website.pages.dev)
+<!-- solvaris-links:start -->
+
+---
+
+<p align="center">
+  <b>Made by Solvaris</b><br>
+  <a href="https://solvaris-website.pages.dev/projects/tessaly/">Project page</a> · <a href="https://solvaris-website.pages.dev/">More apps, games and extensions</a>
+</p>
+
+<p align="center">
+  <a href="https://www.youtube.com/@solvaris-studio"><img src="https://img.shields.io/badge/YouTube-FF0000?logo=youtube&amp;logoColor=white" alt="YouTube"></a>
+  <a href="https://www.instagram.com/sol.varis/"><img src="https://img.shields.io/badge/Instagram-E4405F?logo=instagram&amp;logoColor=white" alt="Instagram"></a>
+  <a href="https://www.tiktok.com/@solvaris1"><img src="https://img.shields.io/badge/TikTok-000000?logo=tiktok&amp;logoColor=white" alt="TikTok"></a>
+</p>
+
+<p align="center">
+  This project is free. If it helps you, you can support its development:
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/solvaris1"><img src="https://img.shields.io/badge/Ko--fi-FF5E5B?logo=kofi&amp;logoColor=white" alt="Ko-fi"></a>
+  <a href="https://buymeacoffee.com/solvaris"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&amp;logoColor=black" alt="Buy Me a Coffee"></a>
+  <a href="https://www.patreon.com/c/Solvaris"><img src="https://img.shields.io/badge/Patreon-FF424D?logo=patreon&amp;logoColor=white" alt="Patreon"></a>
+</p>
+
+<!-- solvaris-links:end -->
